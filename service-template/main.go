@@ -1,51 +1,64 @@
+// Minimal validator
 package main
 
 import (
-	"context"
+	"encoding/json"
 	"fmt"
-	"log"
-	"net"
-	pb "sample/proto"
+	"strings"
 
-	"flag"
-
-	"google.golang.org/grpc"
+	"github.com/devolaie/validators/validator"
 )
 
-var (
-// port = flag.Int("port", 50051, "The server port")
-)
-
-type server struct {
-	pb.UnimplementedSampleServiceServer
+// testCase is one input/output pair defined by the instructor
+// inner structure is specific to each module
+type testCase struct {
+	Input  json.RawMessage `json:"input"`
+	Output json.RawMessage `json:"output"`
 }
 
-func (s *server) SampleFunction(_ context.Context, in *pb.SampleRequest) (*pb.SampleReply, error) {
-	// n := rand.Intn(10)
-	// log.Printf("Received: %v | waiting %d seconds", in.GetPingMessage(), n)
-	// // time.Sleep(time.Duration(n) * time.Second)
-	// log.Printf("Wait done")
-	return &pb.SampleReply{PingReply: "Return: " + in.GetPingMessage()}, nil
+type result struct {
+	TotalTests  int `json:"totalTests"`
+	PassedTests int `json:"passedTests"`
+	FailedTests int `json:"failedTests"`
 }
 
 func main() {
-	var user_port int
-	fmt.Print("Port number: ")
-	fmt.Scan(&user_port)
-	var port2 = flag.Int("port", user_port, "The server port")
+	validator.Serve(run)
+}
 
-	flag.Parse()
-	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *port2))
+// run receives "<submission>|<testCasesJSON>"
+// returns result as text (stored on server)
+func run(input string) (string, error) {
+	submission, testCasesJSON, found := strings.Cut(input, "|")
+	if !found {
+		return "", fmt.Errorf("invalid input: expected '<submission>|<testCases>'")
+	}
 
+	var testCases []testCase
+	if err := json.Unmarshal([]byte(testCasesJSON), &testCases); err != nil {
+		return "", fmt.Errorf("parsing test cases: %w", err)
+	}
+
+	passed := 0
+	for _, tc := range testCases {
+		if check(submission, tc) {
+			passed++
+		}
+	}
+
+	out, err := json.Marshal(result{
+		TotalTests:  len(testCases),
+		PassedTests: passed,
+		FailedTests: len(testCases) - passed,
+	})
 	if err != nil {
-		log.Fatalf("failed to listed: %v", err)
+		return "", fmt.Errorf("encoding result: %w", err)
 	}
+	return string(out), nil
+}
 
-	s := grpc.NewServer()
-	pb.RegisterSampleServiceServer(s, &server{})
-	log.Printf("server listening at %v", lis.Addr())
-
-	if err := s.Serve(lis); err != nil {
-		log.Fatalf("failed to serve: %v", err)
-	}
+// runs submission against a single test case
+// template accepts any non-empty submission
+func check(submission string, tc testCase) bool {
+	return strings.TrimSpace(submission) != ""
 }

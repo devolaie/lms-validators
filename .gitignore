@@ -1,4 +1,5 @@
 # binaries
+/bin/
 *.exe
 /service-cpu/service
 /service-mt/service
