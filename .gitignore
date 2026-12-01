@@ -1,0 +1,14 @@
+# binaries
+*.exe
+/service-cpu/service
+/service-mt/service
+/service-template/sample
+
+
+# env
+.env
+.env.*
+!.env.example
+
+# editor
+.vscode/
