@@ -7,9 +7,11 @@ import (
 
 const (
 	TapeSize = 99
+	StartPos = TapeSize / 2
 	Blank    = "#"
 )
 
+// runs one TMConfig
 type TuringMachine struct {
 	config *TMConfig
 	tape   []string
@@ -17,110 +19,99 @@ type TuringMachine struct {
 	state  int
 }
 
+// end run description
+type ExecResult struct {
+	Tape    string // tape with blanks
+	Halted  bool   // reached HLT or ERR
+	Error   bool   // reached ERR or couldn't continue
+	Steps   int
+	Message string // reason for ERR
+}
+
 func NewTuringMachine(config *TMConfig) *TuringMachine {
 	return &TuringMachine{
 		config: config,
 		tape:   make([]string, TapeSize),
-		head:   0,
-		state:  0,
 	}
 }
 
-func (tm *TuringMachine) Execute(input string, maxSteps int) (string, bool, bool, int, string) {
-	for i := range tm.tape {
-		tm.tape[i] = Blank
+// loads input and runs the machine until it halts, fails or reaches maxSteps
+// Halted is false when it reaches maxSteps
+func (tm *TuringMachine) Execute(input string, maxSteps int) ExecResult {
+	if err := tm.load(input); err != nil {
+		return ExecResult{Error: true, Message: err.Error()}
 	}
 
-	for _, ch := range input {
-		symbol := string(ch)
-		if !tm.config.isValidSymbol(symbol) {
-			return "", false, true, 0, fmt.Sprintf("invalid input symbol '%s'", symbol)
-		}
-	}
-
-	dataStart := 49
-
-	if tm.config.StartFromLeft {
-		for i, ch := range input {
-			pos := dataStart + i
-			if pos >= 0 && pos < TapeSize {
-				tm.tape[pos] = string(ch)
-			}
-		}
-		tm.head = dataStart
-	} else {
-		for i, ch := range input {
-			pos := dataStart + i
-			if pos >= 0 && pos < TapeSize {
-				tm.tape[pos] = string(ch)
-			}
-		}
-		tm.head = dataStart + len(input) - 1
-		if tm.head >= TapeSize {
-			tm.head = TapeSize - 1
-		}
-	}
-
-	tm.state = 0
-	steps := 0
-
-	for steps < maxSteps {
+	for steps := 0; steps < maxSteps; steps++ {
 		if tm.head < 0 || tm.head >= TapeSize {
-			return tm.getTapeString(), false, true, steps,
-				fmt.Sprintf("head moved out of bounds (position %d)", tm.head)
+			return tm.fail(steps, fmt.Sprintf("head moved out of bounds (position %d)", tm.head))
 		}
 
-		currentSymbol := tm.tape[tm.head]
-		currentStateName := fmt.Sprintf("q%d", tm.state)
+		symbol := tm.tape[tm.head]
+		state := stateName(tm.state)
 
-		transition, exists := tm.getTransition(currentSymbol, currentStateName)
-		if !exists {
-			return tm.getTapeString(), false, true, steps,
-				fmt.Sprintf("no transition defined for symbol '%s' in state '%s'", currentSymbol, currentStateName)
+		cell, ok := tm.config.TransitionTable[symbol][state]
+		if !ok {
+			return tm.fail(steps, fmt.Sprintf("no transition defined for symbol '%s' in state '%s'", symbol, state))
 		}
 
-		if transition.Type == "HLT" {
-			return tm.getTapeString(), true, false, steps, ""
+		switch cell.Type {
+		case CellHalt:
+			return ExecResult{Tape: tm.tapeString(), Halted: true, Steps: steps}
+		case CellErr:
+			return ExecResult{Tape: tm.tapeString(), Halted: true, Error: true, Steps: steps, Message: "machine halted in error state"}
 		}
 
-		if transition.Type == "ERR" {
-			return tm.getTapeString(), true, true, steps, "machine halted in error state"
-		}
+		tm.tape[tm.head] = cell.Write
 
-		tm.tape[tm.head] = transition.Write
-
-		switch transition.Dir {
+		switch cell.Dir {
 		case "R":
 			tm.head++
 		case "L":
 			tm.head--
 		case "-":
 		default:
-			return tm.getTapeString(), false, true, steps,
-				fmt.Sprintf("invalid direction '%s'", transition.Dir)
+			return tm.fail(steps, fmt.Sprintf("invalid direction '%s'", cell.Dir))
 		}
 
-		tm.state = transition.State
-
-		steps++
+		tm.state = cell.State
 	}
 
-	return tm.getTapeString(), false, false, steps, ""
+	return ExecResult{Tape: tm.tapeString(), Steps: maxSteps}
 }
 
-func (tm *TuringMachine) getTransition(symbol, state string) (Cell, bool) {
-	if symbolMap, exists := tm.config.TransitionTable[symbol]; exists {
-		if cell, exists := symbolMap[state]; exists {
-			return cell, true
+// clears the tape and loads input so that head ais on either first or last symbol
+func (tm *TuringMachine) load(input string) error {
+	symbols := strings.Split(input, "")
+
+	first := StartPos
+	if !tm.config.StartFromLeft {
+		first = StartPos - len(symbols) + 1
+	}
+	if first < 0 || first+len(symbols) > TapeSize {
+		return fmt.Errorf("input of length %d does not fit on the tape", len(symbols))
+	}
+
+	for i := range tm.tape {
+		tm.tape[i] = Blank
+	}
+
+	for i, s := range symbols {
+		if !tm.config.isValidSymbol(s) {
+			return fmt.Errorf("invalid input symbol '%s'", s)
 		}
+		tm.tape[first+i] = s
 	}
-	return Cell{}, false
+
+	tm.head = StartPos
+	tm.state = 0
+	return nil
 }
 
-func (tm *TuringMachine) getTapeString() string {
-	var builder strings.Builder
-	for _, symbol := range tm.tape {
-		builder.WriteString(symbol)
-	}
-	return builder.String()
+func (tm *TuringMachine) fail(steps int, message string) ExecResult {
+	return ExecResult{Tape: tm.tapeString(), Error: true, Steps: steps, Message: message}
+}
+
+func (tm *TuringMachine) tapeString() string {
+	return strings.Join(tm.tape, "")
 }
