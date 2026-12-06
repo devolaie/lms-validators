@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/devolaie/validators/service-cpu/sim"
-	"github.com/devolaie/validators/validator"
+	"github.com/devolaie/lms-validators/service-cpu/sim"
+	"github.com/devolaie/lms-validators/validator"
 )
 
 func main() {

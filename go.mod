@@ -1,4 +1,4 @@
-module github.com/devolaie/validators
+module github.com/devolaie/lms-validators
 
 go 1.26.4
 

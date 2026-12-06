@@ -16,7 +16,7 @@ import (
 	"strconv"
 	"syscall"
 
-	pb "github.com/devolaie/validators/proto"
+	pb "github.com/devolaie/lms-validators/proto"
 
 	"google.golang.org/grpc"
 )

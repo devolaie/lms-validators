@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/devolaie/validators/validator"
+	"github.com/devolaie/lms-validators/validator"
 )
 
 // testCase is one input/output pair defined by the instructor
