@@ -6,18 +6,24 @@ import (
 	"strings"
 )
 
+// guard against infinite loops
+const MaxSteps = 100000
+
+// entry point
+// input:: <TMConfig JSON>|<[]TestCase JSON>
+// result is a ValidationResponse
 func Run(input string) (string, error) {
-	parts := strings.SplitN(input, "|", 2)
-	if len(parts) != 2 {
+	configJSON, testCasesJSON, found := strings.Cut(input, "|")
+	if !found {
 		return "", fmt.Errorf("invalid input format: expected 'config|testCases'")
 	}
-
-	configJSON := parts[0]
-	testCasesJSON := parts[1]
 
 	var config TMConfig
 	if err := json.Unmarshal([]byte(configJSON), &config); err != nil {
 		return "", fmt.Errorf("failed to parse TM configuration: %w", err)
+	}
+	if err := config.Validate(); err != nil {
+		return "", fmt.Errorf("invalid TM configuration: %w", err)
 	}
 
 	var testCases []TestCase
@@ -25,27 +31,19 @@ func Run(input string) (string, error) {
 		return "", fmt.Errorf("failed to parse test cases: %w", err)
 	}
 
-	if err := config.Validate(); err != nil {
-		return "", fmt.Errorf("invalid TM configuration: %w", err)
+	response := ValidationResponse{
+		TotalTests: len(testCases),
+		Results:    make([]TestResult, 0, len(testCases)),
 	}
-
-	results := make([]TestResult, 0, len(testCases))
-	passedCount := 0
 
 	for i, testCase := range testCases {
 		result := runTestCase(&config, testCase, i+1)
-		results = append(results, result)
 		if result.Passed {
-			passedCount++
+			response.PassedTests++
 		}
+		response.Results = append(response.Results, result)
 	}
-
-	response := ValidationResponse{
-		TotalTests:  len(testCases),
-		PassedTests: passedCount,
-		FailedTests: len(testCases) - passedCount,
-		Results:     results,
-	}
+	response.FailedTests = response.TotalTests - response.PassedTests
 
 	responseJSON, err := json.MarshalIndent(response, "", "  ")
 	if err != nil {
@@ -56,45 +54,32 @@ func Run(input string) (string, error) {
 }
 
 func runTestCase(config *TMConfig, testCase TestCase, testNum int) TestResult {
+	run := NewTuringMachine(config).Execute(testCase.Input, MaxSteps)
+
 	result := TestResult{
 		TestNumber: testNum,
 		Input:      testCase.Input,
 		Expected:   testCase.Output,
+		Steps:      run.Steps,
+		Halted:     run.Halted,
+		Error:      run.Error,
 	}
 
-	tm := NewTuringMachine(config)
-
-	const maxSteps = 100000
-	finalTape, halted, isError, steps, errorMsg := tm.Execute(testCase.Input, maxSteps)
-
-	result.Steps = steps
-	result.Halted = halted
-	result.Error = isError
-
-	if isError {
-		result.Passed = false
-		result.Message = fmt.Sprintf("Error: %s", errorMsg)
-		result.ActualOutput = ""
-		return result
-	}
-
-	if !halted {
-		result.Passed = false
-		result.Message = fmt.Sprintf("Machine did not halt within %d steps", maxSteps)
-		result.ActualOutput = finalTape
-		return result
-	}
-
-	actualOutput := strings.Trim(finalTape, "#")
-	result.ActualOutput = actualOutput
-
-	expectedOutput := strings.Trim(testCase.Output, "#")
-	if actualOutput == expectedOutput {
-		result.Passed = true
-		result.Message = fmt.Sprintf("Correct! Completed in %d steps", steps)
-	} else {
-		result.Passed = false
-		result.Message = fmt.Sprintf("Output mismatch. Expected: '%s', Got: '%s'", expectedOutput, actualOutput)
+	switch {
+	case run.Error:
+		result.Message = "Error: " + run.Message
+	case !run.Halted:
+		result.Message = fmt.Sprintf("Machine did not halt within %d steps", MaxSteps)
+		result.ActualOutput = strings.Trim(run.Tape, Blank)
+	default:
+		result.ActualOutput = strings.Trim(run.Tape, Blank)
+		expected := strings.Trim(testCase.Output, Blank)
+		result.Passed = result.ActualOutput == expected
+		if result.Passed {
+			result.Message = fmt.Sprintf("Correct! Completed in %d steps", run.Steps)
+		} else {
+			result.Message = fmt.Sprintf("Output mismatch. Expected: '%s', Got: '%s'", expected, result.ActualOutput)
+		}
 	}
 
 	return result
